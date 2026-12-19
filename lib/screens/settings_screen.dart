@@ -132,7 +132,7 @@ class SettingsScreen extends StatelessWidget {
                   title: const Text('Audio engine error'),
                   subtitle: Text(engine.initError!),
                 ),
-              const ListTile(title: Text('BandHelperPro v1.0.0')),
+              const ListTile(title: Text('BandHelperTomz v1.0.0')),
             ],
           );
         },

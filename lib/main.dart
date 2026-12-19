@@ -22,7 +22,7 @@ class BandHelperApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'BandHelperPro',
+      title: 'BandHelperTomz',
       debugShowCheckedModeBanner: false,
       theme: buildTheme(),
       home: HomeScreen(scope: scope),

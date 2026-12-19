@@ -39,7 +39,7 @@ jobs:
       - name: Patch Info.plist (nama app, audio background)
         run: |
           P=ios/Runner/Info.plist
-          plutil -replace CFBundleDisplayName -string "BandHelperPro" "$P"
+          plutil -replace CFBundleDisplayName -string "BandHelperTomz" "$P"
           plutil -replace UIBackgroundModes -json '["audio"]' "$P"
           plutil -replace UIFileSharingEnabled -bool YES "$P"
           plutil -replace LSSupportsOpeningDocumentsInPlace -bool YES "$P"
@@ -64,7 +64,7 @@ jobs:
         run: |
           mkdir -p dist/Payload
           cp -R build/ios/iphoneos/Runner.app dist/Payload/
-          cd dist && zip -qry BandHelperPro-iOS-unsigned.ipa Payload && rm -rf Payload
+          cd dist && zip -qry BandHelperTomz-iOS-unsigned.ipa Payload && rm -rf Payload
           ls -lh | tee ../logs/07-ipa.txt
 
       - name: Ringkasan error
@@ -89,11 +89,11 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: BandHelperPro-iOS-ipa
-          path: dist/BandHelperPro-iOS-unsigned.ipa
+          name: BandHelperTomz-iOS-ipa
+          path: dist/BandHelperTomz-iOS-unsigned.ipa
 
       - name: Rilis (kalau push tag v*)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/BandHelperPro-iOS-unsigned.ipa
+          files: dist/BandHelperTomz-iOS-unsigned.ipa

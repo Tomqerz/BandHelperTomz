@@ -1,4 +1,4 @@
-# BandHelperPro
+# BandHelperTomz
 
 Aplikasi panggung untuk band yang main live dengan backing track dan click.
 Satu kode Flutter untuk **Android, macOS (Intel & Apple Silicon), iPad/iPhone**.
@@ -37,9 +37,9 @@ Lihat **PANDUAN.md** untuk langkah lengkap (VS Code → GitHub Web → GitHub De
 
 | Workflow | Kapan jalan | Hasil |
 |---|---|---|
-| Build Android APK | otomatis setiap push ke `main` | `BandHelperPro-android-apk` |
-| Build macOS App | manual (Run workflow) | `BandHelperPro-macOS-dmg` |
-| Build iOS IPA | manual (Run workflow) | `BandHelperPro-iOS-ipa` (unsigned, untuk SideStore) |
+| Build Android APK | otomatis setiap push ke `main` | `BandHelperTomz-android-apk` |
+| Build macOS App | manual (Run workflow) | `BandHelperTomz-macOS-dmg` |
+| Build iOS IPA | manual (Run workflow) | `BandHelperTomz-iOS-ipa` (unsigned, untuk SideStore) |
 
 ## Format chart
 

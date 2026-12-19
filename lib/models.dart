@@ -240,7 +240,7 @@ List<Section> parseChart(String chart) {
 Song sampleSong() => Song(
       id: newId(),
       title: 'Contoh Lagu',
-      artist: 'BandHelperPro',
+      artist: 'BandHelperTomz',
       songKey: 'G',
       bpm: 72,
       chart: '''# Intro | 4

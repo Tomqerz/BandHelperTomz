@@ -44,7 +44,7 @@ jobs:
       - name: Patch Android (nama app, minSdk 24)
         run: |
           M=android/app/src/main/AndroidManifest.xml
-          sed -i 's#android:label="band_helper_pro"#android:label="BandHelperPro"#' "$M"
+          sed -i 's#android:label="band_helper_pro"#android:label="BandHelperTomz"#' "$M"
           for G in android/app/build.gradle.kts android/app/build.gradle; do
             [ -f "$G" ] && sed -i -E 's/minSdk(Version)? *=? *flutter\.minSdkVersion/minSdk = 24/' "$G" || true
           done
@@ -81,7 +81,7 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: BandHelperPro-android-apk
+          name: BandHelperTomz-android-apk
           path: build/app/outputs/flutter-apk/app-release.apk
 
       - name: Rilis (kalau push tag v*)

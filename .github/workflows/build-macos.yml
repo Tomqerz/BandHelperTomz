@@ -41,7 +41,7 @@ jobs:
 
       - name: Patch macOS (nama app, tanpa sandbox untuk afconvert)
         run: |
-          sed -i '' 's/^PRODUCT_NAME = .*/PRODUCT_NAME = BandHelperPro/' macos/Runner/Configs/AppInfo.xcconfig
+          sed -i '' 's/^PRODUCT_NAME = .*/PRODUCT_NAME = BandHelperTomz/' macos/Runner/Configs/AppInfo.xcconfig
           PB=/usr/libexec/PlistBuddy
           setb() { $PB -c "Add :$1 bool $2" "$3" 2>/dev/null || $PB -c "Set :$1 $2" "$3"; }
           for E in macos/Runner/DebugProfile.entitlements macos/Runner/Release.entitlements; do
@@ -76,7 +76,7 @@ jobs:
           cp -R "$APP" dmgroot/
           ln -s /Applications dmgroot/Applications
           for i in 1 2 3; do
-            hdiutil create -volname BandHelperPro -srcfolder dmgroot -ov -format UDZO dist/BandHelperPro-macOS.dmg && break
+            hdiutil create -volname BandHelperTomz -srcfolder dmgroot -ov -format UDZO dist/BandHelperTomz-macOS.dmg && break
             sleep 5
           done
           ls -lh dist | tee logs/08-dmg.txt
@@ -103,11 +103,11 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: BandHelperPro-macOS-dmg
-          path: dist/BandHelperPro-macOS.dmg
+          name: BandHelperTomz-macOS-dmg
+          path: dist/BandHelperTomz-macOS.dmg
 
       - name: Rilis (kalau push tag v*)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/BandHelperPro-macOS.dmg
+          files: dist/BandHelperTomz-macOS.dmg
