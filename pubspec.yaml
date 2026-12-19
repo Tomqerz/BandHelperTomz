@@ -1,0 +1,19 @@
+name: band_helper_pro
+description: BandHelperPro - backing track multitrack, click, lirik & chord, setlist untuk band live.
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ">=3.5.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_soloud: ^5.2.0
+  path_provider: ^2.1.5
+  file_picker: ^13.4.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/sounds/

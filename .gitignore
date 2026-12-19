@@ -1,0 +1,28 @@
+# --- Flutter / Dart ---
+.dart_tool/
+.packages
+.pub-cache/
+.pub/
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+*.iml
+.idea/
+
+# --- Folder platform dibuat otomatis oleh GitHub Actions (flutter create) ---
+android/
+ios/
+macos/
+windows/
+linux/
+web/
+test/
+
+# --- Suara click & cue dibuat otomatis oleh tools/gen_sounds.py ---
+assets/sounds/*.wav
+
+# --- macOS & ekstensi editor ---
+.DS_Store
+.codeartsdoer/
+.security/
+.vscode/

@@ -1,0 +1,112 @@
+name: Build macOS App
+
+on:
+  workflow_dispatch:
+  push:
+    tags: [ 'v*' ]
+
+jobs:
+  build-macos:
+    runs-on: macos-latest
+    env:
+      FLUTTER_MACOS_ARM64_ONLY: "false"   # universal (Intel + Apple Silicon)
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.3
+          cache: true
+
+      - name: Info versi
+        run: |
+          mkdir -p logs
+          { flutter --version; xcodebuild -version; sw_vers; } 2>&1 | tee logs/00-versions.txt
+
+      - name: Generate suara click & cue
+        run: |
+          brew install espeak-ng >/dev/null
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q numpy
+          "$RUNNER_TEMP/venv/bin/python" tools/gen_sounds.py | tee logs/01-sounds.txt
+
+      - name: Generate folder platform macOS
+        run: |
+          flutter config --enable-macos-desktop
+          flutter create --platforms=macos --org com.tomz --project-name band_helper_pro . 2>&1 | tee logs/02-create.txt
+          rm -rf test
+
+      - name: Patch macOS (nama app, tanpa sandbox untuk afconvert)
+        run: |
+          sed -i '' 's/^PRODUCT_NAME = .*/PRODUCT_NAME = BandHelperPro/' macos/Runner/Configs/AppInfo.xcconfig
+          PB=/usr/libexec/PlistBuddy
+          setb() { $PB -c "Add :$1 bool $2" "$3" 2>/dev/null || $PB -c "Set :$1 $2" "$3"; }
+          for E in macos/Runner/DebugProfile.entitlements macos/Runner/Release.entitlements; do
+            # Sandbox dimatikan supaya app bisa menjalankan /usr/bin/afconvert (convert m4a -> wav).
+            # Aman untuk distribusi langsung (DMG), BUKAN untuk Mac App Store.
+            setb com.apple.security.app-sandbox false "$E"
+          done
+          for f in macos/Runner/*.entitlements; do echo "== $f"; plutil -p "$f"; done | tee logs/03-patch.txt
+
+      - name: flutter pub get
+        run: flutter pub get 2>&1 | tee logs/04-pub-get.txt; exit ${PIPESTATUS[0]}
+
+      - name: flutter build macos
+        run: flutter build macos --release 2>&1 | tee logs/06-build.txt; exit ${PIPESTATUS[0]}
+
+      - name: Cek arsitektur (wajib ada x86_64 = Intel)
+        run: |
+          APP=$(ls -d build/macos/Build/Products/Release/*.app | head -1)
+          echo "APP=$APP" >> "$GITHUB_ENV"
+          find "$APP" -type f -perm -u+x | while IFS= read -r f; do
+            A=$(lipo -archs "$f" 2>/dev/null) || continue
+            echo "$A | ${f#$APP/}"
+          done | tee logs/07-archs.txt
+          if grep " | " logs/07-archs.txt | grep -vq "x86_64"; then
+            echo "::error::Ada binary tanpa x86_64, tidak akan jalan di Mac Intel"; exit 1
+          fi
+
+      - name: Bungkus jadi DMG
+        run: |
+          mkdir -p dist dmgroot
+          cp -R "$APP" dmgroot/
+          ln -s /Applications dmgroot/Applications
+          for i in 1 2 3; do
+            hdiutil create -volname BandHelperPro -srcfolder dmgroot -ov -format UDZO dist/BandHelperPro-macOS.dmg && break
+            sleep 5
+          done
+          ls -lh dist | tee logs/08-dmg.txt
+
+      - name: Ringkasan error
+        if: always()
+        run: |
+          {
+            echo "## Ringkasan build macOS"
+            for f in logs/04-pub-get.txt logs/06-build.txt; do
+              [ -f "$f" ] || continue
+              echo "### $f"; echo '```'
+              grep -nE "error|Error|ERROR|FAILED|failed|version solving|isn't defined|No named parameter|deployment target" "$f" | head -40 || true
+              echo '```'
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload log (selalu, termasuk kalau gagal)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-logs-macos
+          path: logs/
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: BandHelperPro-macOS-dmg
+          path: dist/BandHelperPro-macOS.dmg
+
+      - name: Rilis (kalau push tag v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/BandHelperPro-macOS.dmg

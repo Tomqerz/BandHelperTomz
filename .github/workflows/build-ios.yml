@@ -1,0 +1,99 @@
+name: Build iOS IPA (unsigned, untuk SideStore)
+
+on:
+  workflow_dispatch:
+  push:
+    tags: [ 'v*' ]
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.3
+          cache: true
+
+      - name: Info versi
+        run: |
+          mkdir -p logs
+          { flutter --version; xcodebuild -version; } 2>&1 | tee logs/00-versions.txt
+
+      - name: Generate suara click & cue
+        run: |
+          brew install espeak-ng >/dev/null
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q numpy
+          "$RUNNER_TEMP/venv/bin/python" tools/gen_sounds.py | tee logs/01-sounds.txt
+
+      - name: Generate folder platform iOS
+        run: |
+          flutter create --platforms=ios --org com.tomz --project-name band_helper_pro . 2>&1 | tee logs/02-create.txt
+          rm -rf test
+
+      - name: Patch Info.plist (nama app, audio background)
+        run: |
+          P=ios/Runner/Info.plist
+          plutil -replace CFBundleDisplayName -string "BandHelperPro" "$P"
+          plutil -replace UIBackgroundModes -json '["audio"]' "$P"
+          plutil -replace UIFileSharingEnabled -bool YES "$P"
+          plutil -replace LSSupportsOpeningDocumentsInPlace -bool YES "$P"
+
+      - name: flutter pub get
+        run: flutter pub get 2>&1 | tee logs/04-pub-get.txt; exit ${PIPESTATUS[0]}
+
+      - name: Set minimum iOS 14 (wajib untuk file_picker)
+        run: |
+          flutter build ios --config-only --release --no-codesign 2>&1 | tee logs/05-config.txt || true
+          sed -i '' -E 's/IPHONEOS_DEPLOYMENT_TARGET = [0-9.]+;/IPHONEOS_DEPLOYMENT_TARGET = 14.0;/g' ios/Runner.xcodeproj/project.pbxproj
+          if [ -f ios/Podfile ]; then
+            sed -i '' -E "s/^#? *platform :ios, '[0-9.]+'/platform :ios, '14.0'/" ios/Podfile
+            grep -n "platform :ios" ios/Podfile | tee -a logs/05-config.txt
+          fi
+          grep -m3 -n "IPHONEOS_DEPLOYMENT_TARGET" ios/Runner.xcodeproj/project.pbxproj | tee -a logs/05-config.txt
+
+      - name: flutter build ios (tanpa tanda tangan)
+        run: flutter build ios --release --no-codesign 2>&1 | tee logs/06-build.txt; exit ${PIPESTATUS[0]}
+
+      - name: Bungkus jadi IPA
+        run: |
+          mkdir -p dist/Payload
+          cp -R build/ios/iphoneos/Runner.app dist/Payload/
+          cd dist && zip -qry BandHelperPro-iOS-unsigned.ipa Payload && rm -rf Payload
+          ls -lh | tee ../logs/07-ipa.txt
+
+      - name: Ringkasan error
+        if: always()
+        run: |
+          {
+            echo "## Ringkasan build iOS"
+            for f in logs/04-pub-get.txt logs/05-config.txt logs/06-build.txt; do
+              [ -f "$f" ] || continue
+              echo "### $f"; echo '```'
+              grep -nE "error|Error|ERROR|FAILED|failed|version solving|deployment target|isn't defined" "$f" | head -40 || true
+              echo '```'
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload log (selalu, termasuk kalau gagal)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-logs-ios
+          path: logs/
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: BandHelperPro-iOS-ipa
+          path: dist/BandHelperPro-iOS-unsigned.ipa
+
+      - name: Rilis (kalau push tag v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/BandHelperPro-iOS-unsigned.ipa
