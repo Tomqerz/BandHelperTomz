@@ -1,7 +1,9 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../app_scope.dart';
 import '../audio_import.dart';
+import '../bpm_detect.dart';
 import '../models.dart';
 import '../storage.dart';
 import 'song_editor_screen.dart';
@@ -18,29 +20,58 @@ class LibraryScreen extends StatefulWidget {
 class _LibraryScreenState extends State<LibraryScreen> {
   String _q = '';
   bool _busy = false;
+  String _status = '';
 
   Library get lib => widget.scope.lib;
 
-  /// Pilih 1+ file audio -> tiap file jadi 1 lagu baru.
+  /// Pilih 1+ file audio -> tiap file jadi 1 lagu baru, BPM dideteksi otomatis.
   Future<void> _importSongs() async {
     final messenger = ScaffoldMessenger.of(context);
     setState(() => _busy = true);
     try {
       final res = await pickAndImportAudio(lib);
       if (res == null) return;
+      final added = <Song>[];
       for (final a in res.ok) {
-        lib.songs.add(Song(id: newId(), title: a.name, tracks: [Track(name: a.name, path: a.path)]));
+        final s = Song(id: newId(), title: a.name, tracks: [Track(name: a.name, path: a.path)]);
+        lib.songs.add(s);
+        added.add(s);
       }
-      if (res.ok.isNotEmpty) await lib.save();
-      final msg = StringBuffer('${res.ok.length} lagu ditambahkan.');
-      if (res.ok.isNotEmpty) msg.write(' Atur BPM, key & section lewat tombol Edit.');
+      if (added.isNotEmpty) await lib.save();
+
+      // Deteksi BPM satu per satu.
+      var detected = 0;
+      await widget.scope.engine.init();
+      for (var i = 0; i < added.length; i++) {
+        final s = added[i];
+        if (mounted) setState(() => _status = 'Deteksi BPM ${i + 1}/${added.length}: ${s.title}');
+        try {
+          final r = await detectBpm(s.tracks.first.path);
+          if (r != null) {
+            s.bpmExact = r.bpm;
+            s.offsetMs = r.offsetMs;
+            detected++;
+          }
+        } catch (e) {
+          debugPrint('Deteksi BPM gagal untuk ${s.title}: $e');
+        }
+      }
+      if (detected > 0) await lib.save();
+
+      final msg = StringBuffer('${added.length} lagu ditambahkan');
+      if (added.isNotEmpty) msg.write(', BPM terdeteksi otomatis: $detected lagu. Cek lewat tombol Edit.');
       if (res.failed.isNotEmpty) msg.write('\nGagal: ${res.failed.join('; ')}');
       messenger.showSnackBar(
           SnackBar(content: Text(msg.toString()), duration: const Duration(seconds: 6)));
     } catch (e) {
       messenger.showSnackBar(SnackBar(content: Text('Import gagal: $e')));
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _status = '';
+        });
+      }
     }
   }
 
@@ -84,6 +115,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
       ),
       body: Column(
         children: [
+          if (_status.isNotEmpty)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              color: Colors.black26,
+              child: Text(_status, maxLines: 1, overflow: TextOverflow.ellipsis),
+            ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
             child: TextField(
@@ -123,8 +161,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       title: Text(s.title),
                       subtitle: Text([
                         if (s.artist.isNotEmpty) s.artist,
-                        '${s.bpm} BPM',
+                        '${fmtBpm(s.bpmExact)} BPM',
                         '${s.beatsPerBar}/4',
+                        if (s.subdivision > 1) subdivisionLabels[s.subdivision] ?? '',
                         '${s.tracks.length} track',
                       ].join(' · ')),
                       onTap: () => Navigator.push(

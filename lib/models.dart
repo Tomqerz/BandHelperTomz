@@ -56,6 +56,14 @@ class Track {
       );
 }
 
+/// Pilihan subdivisi click.
+const subdivisionLabels = {
+  1: '1/4 (ketukan saja)',
+  2: '1/8',
+  3: 'Triplet (1/8T)',
+  4: '1/16',
+};
+
 class Song {
   Song({
     required this.id,
@@ -63,26 +71,42 @@ class Song {
     this.artist = '',
     this.songKey = 'C',
     this.capo = 0,
-    this.bpm = 80,
+    num bpm = 80,
     this.beatsPerBar = 4,
     this.countInBars = 1,
     this.clickBefore1 = false,
+    this.subdivision = 1,
+    this.offsetMs = 0,
     this.chart = '',
     this.notes = '',
     List<Track>? tracks,
-  }) : tracks = tracks ?? [];
+  })  : bpmExact = bpm.toDouble(),
+        tracks = tracks ?? [];
 
   String id;
   String title;
   String artist;
   String songKey;
   int capo;
-  int bpm;
+
+  /// Tempo presisi (boleh desimal, mis. 68.25).
+  double bpmExact;
+
+  /// Tempo dibulatkan, untuk tampilan.
+  int get bpm => bpmExact.round();
+  set bpm(int v) => bpmExact = v.toDouble();
+
   int beatsPerBar;
   int countInBars;
 
   /// Count-in hanya click (tanpa hitungan suara "one two three four").
   bool clickBefore1;
+
+  /// 1 = 1/4, 2 = 1/8, 3 = triplet, 4 = 1/16.
+  int subdivision;
+
+  /// Posisi ketukan 1 di file audio (ms). 0 = audio langsung mulai di ketukan 1.
+  int offsetMs;
 
   /// Format chart:
   ///   # Verse 1 | 8
@@ -99,10 +123,12 @@ class Song {
         'artist': artist,
         'songKey': songKey,
         'capo': capo,
-        'bpm': bpm,
+        'bpm': bpmExact,
         'beatsPerBar': beatsPerBar,
         'countInBars': countInBars,
         'clickBefore1': clickBefore1,
+        'subdivision': subdivision,
+        'offsetMs': offsetMs,
         'chart': chart,
         'notes': notes,
         'tracks': tracks.map((t) => t.toJson()).toList(),
@@ -114,10 +140,12 @@ class Song {
         artist: j['artist'] as String? ?? '',
         songKey: j['songKey'] as String? ?? 'C',
         capo: (j['capo'] as num?)?.toInt() ?? 0,
-        bpm: (j['bpm'] as num?)?.toInt() ?? 80,
+        bpm: (j['bpm'] as num?)?.toDouble() ?? 80,
         beatsPerBar: (j['beatsPerBar'] as num?)?.toInt() ?? 4,
         countInBars: (j['countInBars'] as num?)?.toInt() ?? 1,
         clickBefore1: j['clickBefore1'] as bool? ?? false,
+        subdivision: ((j['subdivision'] as num?)?.toInt() ?? 1).clamp(1, 4),
+        offsetMs: (j['offsetMs'] as num?)?.toInt() ?? 0,
         chart: j['chart'] as String? ?? '',
         notes: j['notes'] as String? ?? '',
         tracks: ((j['tracks'] as List?) ?? [])

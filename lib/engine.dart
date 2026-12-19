@@ -9,7 +9,13 @@ import 'storage.dart';
 
 enum EngineState { stopped, countIn, playing }
 
-/// Engine panggung: click, count-in, cue suara, multitrack, section jump/loop/skip.
+/// Engine panggung: click (+ subdivisi), count-in, cue suara, multitrack,
+/// section jump/loop/skip.
+///
+/// Sinkronisasi click <-> backing track:
+///   - BPM boleh desimal (mis. 68.25) supaya tidak "lari" pelan-pelan.
+///   - Offset ketukan 1 (ms) = posisi ketukan pertama di file audio.
+///   - Kunci ke audio: tiap awal bar, posisi audio dicek & click dikoreksi pelan.
 ///
 /// Routing mode split (default):
 ///   - Click + cue + track "In-Ear"  -> sisi In-Ear (default KIRI)
@@ -26,8 +32,12 @@ class StageEngine extends ChangeNotifier {
     'interlude', 'outro', 'tag', 'ending', 'one', 'two', 'three', 'four',
   ];
 
+  /// true = click dikoreksi mengikuti posisi audio (disarankan).
+  static const bool lockToAudio = true;
+
   AudioSource? _clickAccent;
   AudioSource? _click;
+  AudioSource? _clickSub;
   final Map<String, AudioSource> _cues = {};
   String? initError;
   bool _ready = false;
@@ -62,14 +72,24 @@ class StageEngine extends ChangeNotifier {
 
   Timer? _timer;
   final Stopwatch _sw = Stopwatch();
-  int _nextUs = 0;
+
+  /// Waktu (µs, stopwatch) untuk tick berikutnya (ketukan atau subdivisi).
+  double _nextUs = 0;
+  int _subIndex = 0;
+
+  /// Waktu (µs) untuk mulai audio; -1 = sudah jalan / tidak ada.
+  double _unpauseAtUs = -1;
+  bool _audioRunning = false;
   bool _firstSongBeat = false;
   bool _starting = false;
 
   int get bpb => song?.beatsPerBar ?? 4;
-  int get bpm => song?.bpm ?? 80;
-  double get effectiveBpm => bpm * tempo;
-  int get _beatUs => (60000000 / effectiveBpm).round();
+  double get bpmExact => song?.bpmExact ?? 80;
+  int get bpm => bpmExact.round();
+  int get subdivision => (song?.subdivision ?? 1).clamp(1, 4);
+  double get effectiveBpm => bpmExact * tempo;
+  double get _beatUs => 60000000 / effectiveBpm;
+  double get _offsetSec => (song?.offsetMs ?? 0) / 1000.0;
   bool get isRunning => state != EngineState.stopped;
 
   // ---------------------------------------------------------------- init
@@ -85,6 +105,7 @@ class StageEngine extends ChangeNotifier {
     }
     _clickAccent = await _tryAsset('assets/sounds/click_accent.wav');
     _click = await _tryAsset('assets/sounds/click.wav');
+    _clickSub = await _tryAsset('assets/sounds/click_sub.wav');
     for (final n in cueNames) {
       final src = await _tryAsset('assets/sounds/cue_$n.wav');
       if (src != null) _cues[n] = src;
@@ -153,7 +174,8 @@ class StageEngine extends ChangeNotifier {
     for (final sec in list) {
       beats += sec.bars * s.beatsPerBar;
     }
-    final audioBeats = (audioLength.inMicroseconds * s.bpm / 60000000).ceil();
+    final musicSec = audioLength.inMicroseconds / 1e6 - s.offsetMs / 1000.0;
+    final audioBeats = musicSec > 0 ? (musicSec * s.bpmExact / 60).ceil() : 0;
     if (audioBeats > beats) {
       final bars = ((audioBeats - beats) / s.beatsPerBar).ceil();
       list.add(Section(list.isEmpty ? 'Lagu' : 'Sisa lagu', bars, const <String>[], auto: true));
@@ -299,8 +321,9 @@ class StageEngine extends ChangeNotifier {
     notifyListeners();
   }
 
-  Duration _audioTimeForBeat(int beat) =>
-      Duration(microseconds: (beat * 60000000 / bpm).round());
+  /// Posisi (detik, waktu file audio) untuk ketukan [beat]. Bisa negatif
+  /// kalau offset negatif.
+  double _audioSecForBeat(int beat) => _offsetSec + beat * 60.0 / bpmExact;
 
   Future<void> start() async {
     final s = song;
@@ -310,22 +333,53 @@ class StageEngine extends ChangeNotifier {
       loopOn = false;
       pendingJump = null;
       posBeat = startBeat;
+
+      final beatUs = _beatUs;
+      final countInUs = s.countInBars * bpb * beatUs;
+      final beatAudioSec = _audioSecForBeat(posBeat);
+      // Waktu dinding (µs) dari detik-0 audio sampai ketukan ini, memperhitungkan tempo.
+      final leadUs = beatAudioSec * 1e6 / tempo;
+
+      double baseUs; // kapan count-in / click pertama mulai
+      double unpauseUs; // kapan audio mulai
+      double seekSec; // dari detik berapa audio mulai
+
+      if (posBeat == 0) {
+        // Mulai dari awal lagu: intro sebelum ketukan 1 tetap diputar.
+        baseUs = leadUs > countInUs ? leadUs - countInUs : 0;
+        unpauseUs = baseUs + countInUs - leadUs;
+        seekSec = 0;
+      } else {
+        // Mulai dari tengah lagu: audio masuk tepat di ketukan pertama.
+        baseUs = 0;
+        unpauseUs = countInUs;
+        seekSec = beatAudioSec;
+        if (seekSec < 0) {
+          unpauseUs += -seekSec * 1e6 / tempo;
+          seekSec = 0;
+        }
+      }
+
       for (final t in s.tracks) {
         final src = _sources[t];
         if (src == null) continue;
         final SoundHandle h = _sl.play(src, volume: _volumeFor(t), pan: _panFor(t), paused: true);
         _sl.setRelativePlaySpeed(h, tempo);
-        _sl.seek(h, _audioTimeForBeat(posBeat));
+        _sl.seek(h, Duration(microseconds: (seekSec * 1e6).round()));
         _handles[t] = h;
       }
+
       countInIndex = 0;
+      _subIndex = 0;
       _firstSongBeat = true;
+      _audioRunning = false;
+      _unpauseAtUs = _handles.isEmpty ? -1 : unpauseUs;
       state = s.countInBars > 0 ? EngineState.countIn : EngineState.playing;
-      _nextUs = 0;
+      _nextUs = baseUs;
       _sw
         ..reset()
         ..start();
-      _timer = Timer.periodic(const Duration(milliseconds: 2), (_) => _tick());
+      _timer = Timer.periodic(const Duration(milliseconds: 1), (_) => _tick());
       _tick();
     } finally {
       _starting = false;
@@ -341,6 +395,8 @@ class StageEngine extends ChangeNotifier {
       _sl.stop(h);
     }
     _handles.clear();
+    _audioRunning = false;
+    _unpauseAtUs = -1;
     state = EngineState.stopped;
     loopOn = false;
     pendingJump = null;
@@ -367,11 +423,28 @@ class StageEngine extends ChangeNotifier {
   // ------------------------------------------------------------ timing
 
   void _tick() {
+    if (!isRunning) return;
     final now = _sw.elapsedMicroseconds;
+
+    if (_unpauseAtUs >= 0 && now >= _unpauseAtUs) {
+      _unpauseAtUs = -1;
+      for (final h in _handles.values) {
+        _sl.setPause(h, false);
+      }
+      _audioRunning = true;
+    }
+
     var guard = 0;
-    while (isRunning && now >= _nextUs && guard < 4) {
-      _onBeat();
-      _nextUs += _beatUs;
+    while (isRunning && now >= _nextUs && guard < 16) {
+      final sub = subdivision;
+      if (_subIndex == 0) {
+        _onBeat();
+      } else {
+        _playSubClick();
+      }
+      if (!isRunning) break;
+      _subIndex = (_subIndex + 1) % sub;
+      _nextUs += _beatUs / sub;
       guard++;
     }
   }
@@ -382,6 +455,15 @@ class StageEngine extends ChangeNotifier {
     final src = accent ? _clickAccent : _click;
     if (src == null) return;
     _sl.play(src, volume: st.clickVolume, pan: st.inEarPan);
+  }
+
+  /// Click subdivisi (1/8, triplet, 1/16): lebih pelan dari ketukan utama.
+  void _playSubClick() {
+    final st = lib.settings;
+    if (!st.clickOn) return;
+    final src = _clickSub ?? _click;
+    if (src == null) return;
+    _sl.play(src, volume: st.clickVolume * (_clickSub != null ? 0.8 : 0.45), pan: st.inEarPan);
   }
 
   void _playCue(String key) {
@@ -408,9 +490,33 @@ class StageEngine extends ChangeNotifier {
   }
 
   void _seekAll(int beat) {
-    final t = _audioTimeForBeat(beat);
+    var sec = _audioSecForBeat(beat);
+    if (sec < 0) sec = 0;
+    final t = Duration(microseconds: (sec * 1e6).round());
     for (final h in _handles.values) {
       _sl.seek(h, t);
+    }
+  }
+
+  /// Bandingkan posisi audio asli dengan posisi yang seharusnya, lalu geser
+  /// jadwal click sedikit (30%) supaya pelan-pelan nempel ke audio.
+  void _correctDrift() {
+    if (!lockToAudio || !_audioRunning || _handles.isEmpty) return;
+    try {
+      final h = _handles.values.first;
+      final pos = _sl.getPosition(h).inMicroseconds / 1e6;
+      final lenSec = audioLength.inMicroseconds / 1e6;
+      if (pos <= 0.05 || pos >= lenSec - 0.3) return;
+      final now = _sw.elapsedMicroseconds;
+      final expected = _audioSecForBeat(posBeat) + (now - _nextUs) * tempo / 1e6;
+      if (expected <= 0.05) return;
+      final driftUs = (pos - expected) * 1e6 / tempo;
+      final absUs = driftUs.abs();
+      // < 4 ms: anggap pas. > 250 ms: kemungkinan seek/loop, abaikan.
+      if (absUs < 4000 || absUs > 250000) return;
+      _nextUs -= driftUs * 0.3;
+    } catch (_) {
+      // Handle audio sudah selesai/invalid: abaikan.
     }
   }
 
@@ -433,15 +539,13 @@ class StageEngine extends ChangeNotifier {
       return;
     }
 
+    var jumped = false;
+    final wasFirst = _firstSongBeat;
     if (_firstSongBeat) {
       _firstSongBeat = false;
-      for (final h in _handles.values) {
-        _sl.setPause(h, false);
-      }
     } else {
       final cur = sectionOf(posBeat);
       var next = posBeat + 1;
-      var jumped = false;
 
       if (loopOn && next == sectionEnd(cur)) {
         next = sectionStart[cur];
@@ -472,6 +576,9 @@ class StageEngine extends ChangeNotifier {
     final inBar = posBeat % bpb;
     beatShown = inBar + 1;
     _playClick(inBar == 0);
+
+    // Koreksi drift tiap awal bar (bukan saat baru saja lompat).
+    if (inBar == 0 && !jumped && !wasFirst) _correctDrift();
 
     // Cue suara di awal bar terakhir sebelum pindah section.
     if (inBar == 0 && !loopOn) {
