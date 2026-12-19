@@ -313,8 +313,7 @@ class StageEngine extends ChangeNotifier {
       for (final t in s.tracks) {
         final src = _sources[t];
         if (src == null) continue;
-        final SoundHandle h =
-            await _sl.play(src, volume: _volumeFor(t), pan: _panFor(t), paused: true);
+        final SoundHandle h = _sl.play(src, volume: _volumeFor(t), pan: _panFor(t), paused: true);
         _sl.setRelativePlaySpeed(h, tempo);
         _sl.seek(h, _audioTimeForBeat(posBeat));
         _handles[t] = h;
