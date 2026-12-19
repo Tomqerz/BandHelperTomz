@@ -48,6 +48,7 @@ jobs:
             # Sandbox dimatikan supaya app bisa menjalankan /usr/bin/afconvert (convert m4a -> wav).
             # Aman untuk distribusi langsung (DMG), BUKAN untuk Mac App Store.
             setb com.apple.security.app-sandbox false "$E"
+            setb com.apple.security.files.user-selected.read-write true "$E"
           done
           for f in macos/Runner/*.entitlements; do echo "== $f"; plutil -p "$f"; done | tee logs/03-patch.txt
 
